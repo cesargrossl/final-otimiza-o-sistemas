@@ -127,9 +127,10 @@ for d in docks:
     print(f"  {d}: pedidos atribuídos={total}")
 
 # ============================================================
-# Gráficos de comparação
+# Gráficos de comparação e tabelas resumo
 # ============================================================
 import matplotlib.pyplot as plt
+import pandas as pd
 
 # ---- Preparar dados ----
 amr_times = {}
@@ -171,3 +172,33 @@ plt.title("Pedidos atribuídos às docas")
 for i, txt in enumerate(assigned_pairs):
     plt.text(i, orders[list(assigned.keys())[i]] + 0.5, txt, ha="center")
 plt.show()
+
+# ---- Gráfico 4: Tempos vs Makespan ----
+plt.figure(figsize=(6,4))
+plt.bar(amr_times.keys(), amr_times.values(), color="cornflowerblue")
+plt.axhline(y=pl.value(T), color="red", linestyle="--", label=f"Makespan T* = {pl.value(T):.2f} min")
+plt.ylabel("Tempo total (min)")
+plt.title("Tempo total por AMR vs Makespan")
+plt.legend()
+plt.show()
+
+# ============================================================
+# Tabelas resumo
+# ============================================================
+df_amr = pd.DataFrame({
+    "AMR": list(amr_times.keys()),
+    "Tempo_total (min)": list(amr_times.values()),
+    "Nº_viagens": list(amr_trips.values())
+})
+
+df_orders = pd.DataFrame({
+    "Pedido": list(assigned.keys()),
+    "Doca_atribuída": [assigned[o] for o in assigned],
+    "Demanda_pallets": [orders[o] for o in assigned]
+})
+
+print("\nResumo por AMR:")
+print(df_amr)
+
+print("\nResumo de pedidos e docas:")
+print(df_orders)
