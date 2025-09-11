@@ -1,0 +1,183 @@
+import pulp as pl
+import matplotlib.pyplot as plt
+import pandas as pd
+
+# ============================
+# AMR Assignment + Routing Load (MILP)
+# - Escolhe a doca de cada pedido (z[o,d])
+# - Distribui viagens dos AMRs (x[k,o,d])
+# - 1 pallet por viagem
+# - Minimiza makespan (T)
+# ============================
+
+# ----- Dados -----
+docks = {  # distância Buffer->Doca (m)
+    "D1": 60, "D2": 72, "D3": 85, "D4": 93, "D5": 101, "D6": 112, "D7": 125
+}
+orders = {  # pallets por pedido (demanda)
+    "P1": 22, "P2": 12, "P3": 32, "P4": 50
+}
+AMRs = ["AMR1", "AMR2"]
+
+# Parâmetros operacionais
+speed_m_per_min = 100.0   # 6 km/h = 6000 m / 60 min = 100 m/min
+service_time_per_trip = 0.0  # min
+
+# Tempo por viagem (ida e volta) por DOCA
+trip_time_dock = {d: (2.0 * dist) / speed_m_per_min + service_time_per_trip
+                  for d, dist in docks.items()}
+
+# Big-M por pedido
+M = {o: orders[o] for o in orders}
+
+# Datas de entrada (release times) [minutos]
+release = {
+    "P1": 1440,   # amanhã
+    "P2": 0,      # hoje
+    "P3": 1440,   # amanhã
+    "P4": 0       # hoje
+}
+
+# ----- Modelo -----
+prob = pl.LpProblem("AMR_Assignment_Makespan_Min", pl.LpMinimize)
+
+# Variáveis
+z = pl.LpVariable.dicts("assign", ((o, d) for o in orders for d in docks),
+                        lowBound=0, upBound=1, cat="Binary")
+x = pl.LpVariable.dicts("trips", ((k, o, d) for k in AMRs for o in orders for d in docks),
+                        lowBound=0, cat="Integer")
+T = pl.LpVariable("Makespan", lowBound=0, cat="Continuous")
+
+# ----- Função objetivo -----
+prob += T, "Minimize_max_AMR_time"
+
+# ----- Restrições -----
+for o in orders:
+    prob += pl.lpSum(z[(o, d)] for d in docks) == 1, f"one_dock_per_order_{o}"
+
+for d in docks:
+    prob += pl.lpSum(z[(o, d)] for o in orders) <= 1, f"one_order_per_dock_{d}"
+
+for o in orders:
+    prob += pl.lpSum(x[(k, o, d)] for k in AMRs for d in docks) == orders[o], f"demand_{o}"
+
+for k in AMRs:
+    for o in orders:
+        for d in docks:
+            prob += x[(k, o, d)] <= M[o] * z[(o, d)], f"link_{k}_{o}_{d}"
+
+for k in AMRs:
+    prob += pl.lpSum(trip_time_dock[d] * x[(k, o, d)] for o in orders for d in docks) <= T, f"time_{k}"
+
+# (6) Docas ocupadas (bloqueadas)
+docks_ocupadas = ["D2", "D3", "D6"]
+for d in docks_ocupadas:
+    for o in orders:
+        prob += z[(o, d)] == 0, f"dock_{d}_ocupada_{o}"
+
+# (7) Restrições de release date (pedido só pode ser concluído após release[o])
+for o in orders:
+    prob += pl.lpSum(trip_time_dock[d] * x[(k, o, d)] for k in AMRs for d in docks) + release[o] <= T, f"release_{o}"
+
+# ----- Resolver -----
+solver = pl.PULP_CBC_CMD(msg=True)
+prob.solve(solver)
+
+# ----- Saída -----
+print("=" * 60)
+print(f"Status da solução: {pl.LpStatus[prob.status]}")
+print(f"Makespan ótimo T*: {pl.value(T):.2f} min")
+print("=" * 60)
+
+# Impressão da atribuição pedido->doca
+print("Atribuição de pedidos às docas (z[o,d]=1):")
+assigned = {}
+for o in orders:
+    for d in docks:
+        if pl.value(z[(o, d)]) > 0.5:
+            assigned[o] = d
+            print(f"  {o} -> {d}  (t_viagem={trip_time_dock[d]:.2f} min, release={release[o]} min)")
+print()
+
+# Detalhes por AMR
+for k in AMRs:
+    time_k = 0.0
+    print(f"== {k} ==")
+    for o in orders:
+        for d in docks:
+            trips_kod = int(round(pl.value(x[(k, o, d)])))
+            if trips_kod > 0:
+                t = trip_time_dock[d] * trips_kod
+                time_k += t
+                print(f"  {o} via {d}: {trips_kod} viagens -> tempo {t:.2f} min")
+    print(f"  Tempo total {k}: {time_k:.2f} min\n")
+
+# ============================================================
+# Gráficos de comparação e tabelas resumo
+# ============================================================
+amr_times = {}
+amr_trips = {}
+for k in AMRs:
+    time_k = 0.0
+    trips_total = 0
+    for o in orders:
+        for d in docks:
+            trips_kod = int(round(pl.value(x[(k, o, d)])))
+            if trips_kod > 0:
+                time_k += trip_time_dock[d] * trips_kod
+                trips_total += trips_kod
+    amr_times[k] = time_k
+    amr_trips[k] = trips_total
+
+# ---- Gráfico 1: Tempo total por AMR ----
+plt.figure(figsize=(6,4))
+plt.bar(amr_times.keys(), amr_times.values())
+plt.ylabel("Tempo total (min)")
+plt.title("Tempo total por AMR")
+plt.show()
+
+# ---- Gráfico 2: Nº de viagens por AMR ----
+plt.figure(figsize=(6,4))
+plt.bar(amr_trips.keys(), amr_trips.values())
+plt.ylabel("Nº de viagens")
+plt.title("Viagens por AMR")
+plt.show()
+
+# ---- Gráfico 3: Atribuição pedidos -> docas ----
+plt.figure(figsize=(8,4))
+plt.bar(assigned.keys(), [orders[o] for o in assigned])
+plt.xticks(rotation=45)
+plt.ylabel("Pallets (demanda)")
+plt.title("Pedidos atribuídos às docas")
+for i, o in enumerate(assigned.keys()):
+    plt.text(i, orders[o] + 0.5, f"{o}->{assigned[o]}\n(release={release[o]})", ha="center")
+plt.show()
+
+# ---- Gráfico 4: Tempos vs Makespan ----
+plt.figure(figsize=(6,4))
+plt.bar(amr_times.keys(), amr_times.values())
+plt.axhline(y=pl.value(T), color="red", linestyle="--", label=f"Makespan T* = {pl.value(T):.2f} min")
+plt.ylabel("Tempo total (min)")
+plt.title("Tempo total por AMR vs Makespan")
+plt.legend()
+plt.show()
+
+# ---- Tabelas resumo ----
+df_amr = pd.DataFrame({
+    "AMR": list(amr_times.keys()),
+    "Tempo_total (min)": list(amr_times.values()),
+    "Nº_viagens": list(amr_trips.values())
+})
+
+df_orders = pd.DataFrame({
+    "Pedido": list(assigned.keys()),
+    "Doca_atribuída": [assigned[o] for o in assigned],
+    "Demanda_pallets": [orders[o] for o in assigned],
+    "Release (min)": [release[o] for o in assigned]
+})
+
+print("\nResumo por AMR:")
+print(df_amr)
+
+print("\nResumo de pedidos e docas:")
+print(df_orders)
