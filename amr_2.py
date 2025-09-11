@@ -18,7 +18,7 @@ orders = {  # pallets por pedido (demanda)
 AMRs = ["AMR1", "AMR2"]
 
 # Parâmetros operacionais
-speed_m_per_min = 100.0   # 6 km/h
+speed_m_per_min = 100.0   # 6 km/h # 6 km/h = 6000 m / 60 min = 100 m/min
 service_time_per_trip = 0.0  # min (coloque >0 se deseja contar carga/descarga)
 
 # Tempo por viagem (ida e volta) por DOCA
