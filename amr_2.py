@@ -1,82 +1,127 @@
 import pulp as pl
 
 # ============================
-# AMR Route Balancing (MILP)
-# Cada AMR leva 1 pallet por viagem
+# AMR Assignment + Routing Load (MILP)
+# - Escolhe a doca de cada pedido (z[o,d])
+# - Distribui viagens dos AMRs (x[k,o,d])
+# - 1 pallet por viagem
+# - Minimiza makespan (T)
 # ============================
 
-# ----- Entrada de dados -----
-docks = {"D1": 60, "D2": 72, "D3": 85, "D4": 93, "D5": 101, "D6": 112, "D7": 125}
-orders = {"P1": 22, "P2": 12, "P3": 32, "P4": 50}
+# ----- Dados -----
+docks = {  # distância Buffer->Doca (m)
+    "D1": 60, "D2": 72, "D3": 85, "D4": 93, "D5": 101, "D6": 112, "D7": 125
+}
+orders = {  # pallets por pedido (demanda)
+    "P1": 22, "P2": 12, "P3": 32, "P4": 50
+}
 AMRs = ["AMR1", "AMR2"]
-order_to_dock = {"P1": "D1", "P2": "D3", "P3": "D5", "P4": "D7"}
 
+# Parâmetros operacionais
 speed_m_per_min = 100.0   # 6 km/h
-service_time_per_trip = 0.0
+service_time_per_trip = 0.0  # min (coloque >0 se deseja contar carga/descarga)
 
-# Tempo por viagem (ida e volta)
-trip_time = {}
-for o in orders:
-    d = docks[order_to_dock[o]]
-    trip_time[o] = (2.0 * d) / speed_m_per_min + service_time_per_trip
+# Tempo por viagem (ida e volta) por DOCA
+trip_time_dock = {d: (2.0 * dist) / speed_m_per_min + service_time_per_trip
+                  for d, dist in docks.items()}
+
+# Big-M por pedido (apertado): M_o = demanda do pedido
+M = {o: orders[o] for o in orders}
 
 # ----- Modelo -----
-prob = pl.LpProblem("AMR_Makespan_Minimization", pl.LpMinimize)
+prob = pl.LpProblem("AMR_Assignment_Makespan_Min", pl.LpMinimize)
 
-# x[k,o] = número de viagens do AMR k para pedido o
-x = pl.LpVariable.dicts("trips", ((k, o) for k in AMRs for o in orders), lowBound=0, cat="Integer")
+# Variáveis
+# z[o,d] = 1 se pedido o vai para doca d
+z = pl.LpVariable.dicts("assign", ((o, d) for o in orders for d in docks),
+                        lowBound=0, upBound=1, cat="Binary")
 
-# Variável makespan
+# x[k,o,d] = viagens do AMR k para atender pedido o na doca d
+x = pl.LpVariable.dicts("trips", ((k, o, d) for k in AMRs for o in orders for d in docks),
+                        lowBound=0, cat="Integer")
+
+# Makespan
 T = pl.LpVariable("Makespan", lowBound=0, cat="Continuous")
 
-# FO
-prob += T, "Minimize_the_max_AMR_time"
+# ----- Função objetivo -----
+prob += T, "Minimize_max_AMR_time"
 
 # ----- Restrições -----
-# Atender a demanda: soma das viagens = pallets do pedido
-for o in orders:
-    prob += pl.lpSum(x[(k, o)] for k in AMRs) == orders[o], f"demand_{o}"
 
-# Tempo de cada AMR não pode ultrapassar T
+# (1) Cada pedido deve ser atribuído a 1 única doca
+for o in orders:
+    prob += pl.lpSum(z[(o, d)] for d in docks) == 1, f"one_dock_per_order_{o}"
+
+# (2) Cada doca recebe no máximo 1 pedido
+for d in docks:
+    prob += pl.lpSum(z[(o, d)] for o in orders) <= 1, f"one_order_per_dock_{d}"
+
+# (3) Demanda por pedido: soma das viagens (1 pallet por viagem) = demanda
+for o in orders:
+    prob += pl.lpSum(x[(k, o, d)] for k in AMRs for d in docks) == orders[o], f"demand_{o}"
+
+# (4) Vínculo x <= M*z (ativa x apenas na doca selecionada para o pedido)
 for k in AMRs:
-    prob += pl.lpSum(trip_time[o] * x[(k, o)] for o in orders) <= T, f"time_{k}"
+    for o in orders:
+        for d in docks:
+            prob += x[(k, o, d)] <= M[o] * z[(o, d)], f"link_{k}_{o}_{d}"
+
+# (5) Tempo por AMR limitado por T
+for k in AMRs:
+    prob += pl.lpSum(trip_time_dock[d] * x[(k, o, d)] for o in orders for d in docks) <= T, f"time_{k}"
 
 # ----- Resolver -----
-solver = pl.PULP_CBC_CMD(msg=True)
+solver = pl.PULP_CBC_CMD(msg=True)  # msg=True para ver o log
 prob.solve(solver)
 
-# ----- Resultados -----
-print("="*40)
+# ----- Saída -----
+print("=" * 60)
 print(f"Status da solução: {pl.LpStatus[prob.status]}")
-print(f"Valor ótimo da função objetivo (makespan): {pl.value(T):.2f} min")
+print(f"Makespan ótimo T*: {pl.value(T):.2f} min")
 
-# Gap e limites (se disponíveis)
+# GAP e limites (se o solver expuser)
 try:
-    gap = prob.solverModel.solutionGap
+    gap = prob.solverModel.solutionGap      # relativo
     best_bound = prob.solverModel.bestBound
     obj_val = prob.solverModel.objectiveValue
-
     print(f"Gap de otimalidade: {gap*100:.2f}%")
-    print(f"Lower Bound: {best_bound}")
-    print(f"Upper Bound (solução encontrada): {obj_val}")
-except:
-    print("Solver não forneceu gap/limites detalhados.")
+    print(f"Lower Bound reportado: {best_bound}")
+    print(f"Upper Bound (solução): {obj_val}")
+except Exception:
+    print("Solver não forneceu informações detalhadas de gap/limites.")
 
-print("="*40)
+print("=" * 60)
+
+# Impressão da atribuição pedido->doca
+print("Atribuição de pedidos às docas (z[o,d]=1):")
+assigned = {}
+for o in orders:
+    for d in docks:
+        if pl.value(z[(o, d)]) > 0.5:
+            assigned[o] = d
+            print(f"  {o} -> {d}  (t_viagem={trip_time_dock[d]:.2f} min)")
+print()
 
 # Detalhes por AMR
 for k in AMRs:
-    time_k = sum(trip_time[o] * pl.value(x[(k, o)]) for o in orders)
+    time_k = 0.0
     print(f"== {k} ==")
-    print(f"  Tempo estimado: {time_k:.2f} min")
     for o in orders:
-        trips_ko = int(pl.value(x[(k, o)]))
-        if trips_ko > 0:
-            doc = order_to_dock[o]
-            print(f"  Pedido {o} na doca {doc}: {trips_ko} pallets (1 pallet por viagem, {trips_ko} viagens)")
-    print()
+        for d in docks:
+            trips_kod = int(pl.value(x[(k, o, d)]))
+            if trips_kod > 0:
+                t = trip_time_dock[d] * trips_kod
+                time_k += t
+                print(f"  {o} via {d}: {trips_kod} viagens (1 pallet/viagem) -> tempo {t:.2f} min")
+    print(f"  Tempo total {k}: {time_k:.2f} min\n")
 
-print("Checagem demandas:")
+# Checagens
+print("Checagem demandas (viagens = pallets):")
 for o in orders:
-    delivered = sum(int(pl.value(x[(k, o)])) for k in AMRs)
-    print(f"  {o}: demanda={orders[o]} entregue={delivered}")
+    delivered = sum(int(pl.value(x[(k, o, d)])) for k in AMRs for d in docks)
+    print(f"  {o}: demanda={orders[o]}  entregue={delivered}")
+
+print("\nChecagem docas: max 1 pedido por doca")
+for d in docks:
+    total = sum(int(round(pl.value(z[(o, d)]))) for o in orders)
+    print(f"  {d}: pedidos atribuídos={total}")
