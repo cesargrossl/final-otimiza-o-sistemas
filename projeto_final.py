@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 import pulp as pl
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -34,7 +35,7 @@ amrs = ["AMR1", "AMR2"]
 
 # Parâmetros operacionais
 velocidade_m_por_min = 100.0   # 6 km/h = 6000 m / 60 min = 100 m/min
-tempo_servico_viagem = 0.0  # min
+tempo_servico_viagem = 0.0     # min → tempo fixo de carga/descarga por viagem (use >0 para considerar operações adicionais)
 
 # Tempo por viagem (ida e volta) por DOCA
 tempo_viagem_doca = {d: (2.0 * dist) / velocidade_m_por_min + tempo_servico_viagem
@@ -79,11 +80,16 @@ for k in amrs:
 for k in amrs:
     modelo += pl.lpSum(tempo_viagem_doca[d] * viagens[(k, p, d)] for p in pedidos for d in docas) <= tempo_maximo, f"tempo_{k}"
 
-# Docas ocupadas
-docas_ocupadas = ["D2", "D3", "D6"]
-for d in docas_ocupadas:
-    for p in pedidos:
-        modelo += alocacao[(p, d)] == 0, f"doca_{d}_ocupada_{p}"
+# ============================================================
+# Docas ocupadas (opcional)
+# ============================================================
+usar_docas_ocupadas = True   # <<< mude para False para ignorar restrições
+
+docas_ocupadas = ["D2", "D3", "D6"]  # lista de docas bloqueadas
+if usar_docas_ocupadas:
+    for d in docas_ocupadas:
+        for p in pedidos:
+            modelo += alocacao[(p, d)] == 0, f"doca_{d}_ocupada_{p}"
 
 # ----- Resolver -----
 solver = pl.PULP_CBC_CMD(msg=True)
