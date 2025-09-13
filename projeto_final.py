@@ -2,6 +2,23 @@ import pulp as pl
 import matplotlib.pyplot as plt
 import pandas as pd
 
+# ============================================================
+# Bibliotecas utilizadas:
+# - pulp: usada para modelagem e resolução de problemas de
+#         Programação Linear e Inteira (otimização).
+#         Aqui serve para definir variáveis, restrições e
+#         resolver o modelo de alocação de AMRs às docas.
+#
+# - matplotlib.pyplot: utilizada para gerar gráficos de forma
+#         simples (linhas, barras, etc). Aqui será usada para
+#         visualizar o tempo de operação dos AMRs, número de
+#         viagens e alocação de pedidos.
+#
+# - pandas: utilizada para manipulação e exibição de dados em
+#         formato de tabela (semelhante ao Excel). Aqui será
+#         usada para mostrar tabelas resumo dos resultados.
+# ============================================================
+
 # ============================
 # Alocação de AMRs + Carga de Rotas
 # ============================
