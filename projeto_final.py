@@ -3,6 +3,108 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 # ============================
+# Alocação de AMRs + Carga de Rotas (MILP) - Simplificado
+# ============================
+
+# ----- Dados -----
+docas = {  # distância Buffer->Doca (m)
+    "D1": 60, "D2": 72, "D3": 85, "D4": 93, "D5": 101, "D6": 112, "D7": 125
+}
+pedidos = {  # pallets por pedido (demanda)
+    "P1": 22, "P2": 12, "P3": 32, "P4": 50
+}
+amrs = ["AMR1", "AMR2"]
+
+# Parâmetros operacionais
+velocidade_m_por_min = 100.0   # 6 km/h = 6000 m / 60 min = 100 m/min
+tempo_servico_viagem = 0.0  # min
+
+# Tempo por viagem (ida e volta) por DOCA
+tempo_viagem_doca = {d: (2.0 * dist) / velocidade_m_por_min + tempo_servico_viagem
+                     for d, dist in docas.items()}
+
+# Big-M por pedido
+M = {p: pedidos[p] for p in pedidos}
+
+# ----- Modelo -----
+modelo = pl.LpProblem("Alocacao_AMR_Minimiza_Makespan", pl.LpMinimize)
+
+# Variáveis
+alocacao = pl.LpVariable.dicts("aloca", ((p, d) for p in pedidos for d in docas),
+                               lowBound=0, upBound=1, cat="Binary")
+viagens = pl.LpVariable.dicts("viagens", ((k, p, d) for k in amrs for p in pedidos for d in docas),
+                              lowBound=0, cat="Integer")
+makespan = pl.LpVariable("Makespan", lowBound=0, cat="Continuous")
+
+# ----- Função objetivo -----
+modelo += makespan, "Minimizar_tempo_maximo"
+
+# ----- Restrições -----
+# Cada pedido vai para exatamente uma doca
+for p in pedidos:
+    modelo += pl.lpSum(alocacao[(p, d)] for d in docas) == 1, f"um_pedido_uma_doca_{p}"
+
+# Cada doca recebe no máximo um pedido
+for d in docas:
+    modelo += pl.lpSum(alocacao[(p, d)] for p in pedidos) <= 1, f"uma_doca_um_pedido_{d}"
+
+# Atender demanda de cada pedido
+for p in pedidos:
+    modelo += pl.lpSum(viagens[(k, p, d)] for k in amrs for d in docas) == pedidos[p], f"demanda_{p}"
+
+# Ligação entre viagens e alocação
+for k in amrs:
+    for p in pedidos:
+        for d in docas:
+            modelo += viagens[(k, p, d)] <= M[p] * alocacao[(p, d)], f"ligacao_{k}_{p}_{d}"
+
+# Tempo total de cada AMR <= Makespan
+for k in amrs:
+    modelo += pl.lpSum(tempo_viagem_doca[d] * viagens[(k, p, d)] for p in pedidos for d in docas) <= makespan, f"tempo_{k}"
+
+# Docas ocupadas
+docas_ocupadas = ["D2", "D3", "D6"]
+for d in docas_ocupadas:
+    for p in pedidos:
+        modelo += alocacao[(p, d)] == 0, f"doca_{d}_ocupada_{p}"
+
+# ----- Resolver -----
+solver = pl.PULP_CBC_CMD(msg=True)
+modelo.solve(solver)
+
+# ----- Saída -----
+print("=" * 60)
+print(f"Status da solução: {pl.LpStatus[modelo.status]}")
+print(f"Makespan ótimo T*: {pl.value(makespan):.2f} min")
+print("=" * 60)
+
+# Impressão da alocação pedido->doca
+print("Alocação de pedidos às docas (alocacao[p,d]=1):")
+atribuido = {}
+for p in pedidos:
+    for d in docas:
+        if pl.value(alocacao[(p, d)]) > 0.5:
+            atribuido[p] = d
+            print(f"  {p} -> {d}  (t_viagem={tempo_viagem_doca[d]:.2f} min)")
+print()
+
+# Detalhes por AMR
+for k in amrs:
+    tempo_k = 0.0
+    print(f"== {k} ==")
+    for p in pedidos:
+        for d in docas:
+            qtd_viagens = int(round(pl.value(viagens[(k, p, d)])))
+            if qtd_viagens > 0:
+                t = tempo_viagem_doca[d] * qtd_viagens
+                tempo_k += t
+                print(f"  {p} via {d}: {qtd_viagens} viagens -> tempo {t:.2f} min")
+    print(f"  Tempo total {k}: {tempo_k:.2f} min\n")
+import pulp as pl
+import matplotlib.pyplot as plt
+import pandas as pd
+
+# ============================
 # AMR Assignment + Routing Load (MILP)
 # - Escolhe a doca de cada pedido (z[o,d])
 # - Distribui viagens dos AMRs (x[k,o,d])
