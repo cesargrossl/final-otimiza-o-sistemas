@@ -47,10 +47,30 @@ viagens = pl.LpVariable.dicts("viagens", ((k, p, d) for k in amrs for p in pedid
                               lowBound=0, cat="Integer")
 tempo_maximo = pl.LpVariable("Tempo_Maximo", lowBound=0, cat="Continuous")
 
-# ----- Função objetivo -----
-modelo += tempo_maximo, "Minimizar_tempo_maximo"
+# ============================================================
+# Restrições de prazo de entrega por pedido
+# ============================================================
+# Prazo em minutos (exemplo: 1 dia para P1..P3 e 4 dias para P4 = 3 dias extras)
+prazo_pedidos = {
+    "P1": 1 * 24 * 60,     # 1 dia
+    "P2": 1 * 24 * 60,     # 1 dia
+    "P3": 1 * 24 * 60,     # 1 dia
+    "P4": 4 * 24 * 60      # 4 dias (3 dias extras)
+}
 
-# ----- Restrições -----
+# ============================================================
+# Função objetivo
+# ============================================================
+# Minimizar o tempo máximo + penalizar pedidos curtos em docas distantes
+modelo += tempo_maximo + pl.lpSum(
+    (docas[d] / (prazo_pedidos[p] + 1)) * alocacao[(p, d)]
+    for p in pedidos for d in docas
+), "Minimizar_tempo_maximo_e_priorizar_prazos"
+
+# ============================================================
+# Restrições
+# ============================================================
+
 # Cada pedido vai para exatamente uma doca
 for p in pedidos:
     modelo += pl.lpSum(alocacao[(p, d)] for d in docas) == 1, f"um_pedido_uma_doca_{p}"
@@ -73,17 +93,7 @@ for k in amrs:
 for k in amrs:
     modelo += pl.lpSum(tempo_viagem_doca[d] * viagens[(k, p, d)] for p in pedidos for d in docas) <= tempo_maximo, f"tempo_{k}"
 
-# ============================================================
-# Restrições de prazo de entrega por pedido
-# ============================================================
-# Prazo em minutos (exemplo: 1 dia para P1..P3 e 4 dias para P4 = 3 dias extras)
-prazo_pedidos = {
-    "P1": 1 * 24 * 60,     # 1 dia
-    "P2": 1 * 24 * 60,     # 1 dia
-    "P3": 1 * 24 * 60,     # 1 dia
-    "P4": 4 * 24 * 60      # 4 dias (1 + 3 extras)
-}
-
+# Prazo máximo por pedido
 for p in pedidos:
     modelo += pl.lpSum(
         tempo_viagem_doca[d] * viagens[(k, p, d)]
